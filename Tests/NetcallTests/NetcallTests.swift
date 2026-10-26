@@ -112,8 +112,7 @@ private func makeImageData() throws -> Data {
 }
 
 private func diskCacheURL(for imageURLString: String) -> URL {
-    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent(String(imageURLString.hashValue))
+    ImageCacheManager.cachePath(for: imageURLString)
 }
 
 private func removeDiskCache(for imageURLString: String) {
@@ -629,20 +628,42 @@ enum NetcallTests {
 
         @Test("fetchImage returns cached image from memory without a second request")
         func fetchImageUsesMemoryCache() async throws {
-            let client = makeClient()
+            let imageURLString = "https://api.test.com/image.png"
+            let imageManager = ImageCacheManager(client: makeClient())
             let imageData = try makeImageData()
             var requestCount = 0
 
             MockURLProtocol.handler = { _ in
                 requestCount += 1
-                return mockResponse(url: "https://api.test.com/image.png", data: imageData)
+                return mockResponse(url: imageURLString, data: imageData)
             }
 
-            let firstImage = await client.fetchImage(from: "https://api.test.com/image.png", useDisk: false)
-            let secondImage = await client.fetchImage(from: "https://api.test.com/image.png", useDisk: false)
+            #expect(imageManager.cachedImage(for: imageURLString) == nil)
+
+            let firstImage = await imageManager.fetchImage(from: imageURLString, useDisk: false)
+            let secondImage = await imageManager.fetchImage(from: imageURLString, useDisk: false)
 
             #expect(firstImage != nil)
             #expect(secondImage != nil)
+            #expect(imageManager.cachedImage(for: imageURLString) != nil)
+            #expect(requestCount == 1)
+        }
+
+        @Test("concurrent fetchImage calls with the same URL perform a single request")
+        func fetchImageCoalescesConcurrentRequests() async throws {
+            let imageURLString = "https://api.test.com/coalesced-image.png"
+            let imageManager = ImageCacheManager(client: makeClient())
+            let imageData = try makeImageData()
+            var requestCount = 0
+
+            MockURLProtocol.handler = { _ in
+                requestCount += 1
+                return mockResponse(url: imageURLString, data: imageData)
+            }
+
+            await imageManager.preloadImages(from: [imageURLString, imageURLString, imageURLString], useDisk: false)
+
+            #expect(imageManager.cachedImage(for: imageURLString) != nil)
             #expect(requestCount == 1)
         }
 
@@ -661,15 +682,35 @@ enum NetcallTests {
                 return mockResponse(url: imageURLString, data: imageData)
             }
 
-            let fetchedImage = await client.fetchImage(from: imageURLString, useDisk: true)
+            let fetchedImage = await ImageCacheManager(client: client).fetchImage(from: imageURLString, useDisk: true)
             try await waitForDiskCache(for: imageURLString)
 
             #expect(fetchedImage != nil)
             #expect(requestCount == 1)
 
-            let diskBackedCache = ImageCacheManager(countLimit: 0)
-            let cachedImage = await diskBackedCache.get(forKey: imageURLString, useDisk: true)
+            let diskBackedManager = ImageCacheManager(client: client)
+            let cachedImage = await diskBackedManager.fetchImage(from: imageURLString, useDisk: true)
             #expect(cachedImage != nil)
+            #expect(requestCount == 1)
+        }
+
+        @Test("image requests use image headers only, not shared API headers")
+        func fetchImageUsesImageHeaders() async throws {
+            let imageURLString = "https://api.test.com/header-image.png"
+            let imageManager = ImageCacheManager(client: makeClient(sharedHeaders: ["Authorization": "Bearer token"]))
+            imageManager.setImageSharedHeader(name: "X-Image", value: "1")
+            let imageData = try makeImageData()
+            var capturedRequest: URLRequest?
+
+            MockURLProtocol.handler = { request in
+                capturedRequest = request
+                return mockResponse(url: imageURLString, data: imageData)
+            }
+
+            _ = await imageManager.fetchImage(from: imageURLString, useDisk: false)
+
+            #expect(capturedRequest?.value(forHTTPHeaderField: "X-Image") == "1")
+            #expect(capturedRequest?.value(forHTTPHeaderField: "Authorization") == nil)
         }
     }
 
