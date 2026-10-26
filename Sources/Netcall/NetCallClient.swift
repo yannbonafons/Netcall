@@ -1,19 +1,15 @@
 import Foundation
-import UIKit
 import PrintUI
 
-public typealias NetCallProtocol = NetCallClientProtocol & NetCallConfigurationProtocol & NetCallImageClientProtocol
+public typealias NetCallProtocol = NetCallClientProtocol & NetCallConfigurationProtocol
 
 /// NetCallClient class used to execute http requests
 public actor NetCallClient: NetCallProtocol {
     // MARK: - Properties
     let session: URLSession
-    var imageCacheManager: ImageCacheManagerProtocol
     var sharedHeaders: [String: String]
-    var sharedImageHeaders: [String: String]
     var baseURL: URL?
     var activeNetworkTasks: [UUID: Task<(Data, URLResponse), Error>]
-    var activeImageFetchTasks: [String: Task<UIImage?, Never>]
     var unauthorizedRefreshHook: NetCallUnauthorizedRefreshHook?
     var unauthorizedRefreshTask: Task<Void, Error>?
 
@@ -22,32 +18,14 @@ public actor NetCallClient: NetCallProtocol {
     /// - Parameters:
     ///   - session: URLSession. You can use NetCallClient.defaultNecallSession
     ///   - sharedHeaders: headers for API calls
-    ///   - sharedImageHeaders: headers for image fetching
     ///   - baseURL: domain for API calls
     public init(session: URLSession,
                 sharedHeaders: [String: String] = [:],
-                sharedImageHeaders: [String: String] = [:],
                 baseURL: URL? = nil) {
-        self.init(session: session,
-                  imageCacheManager: ImageCacheManager(),
-                  sharedHeaders: sharedHeaders,
-                  sharedImageHeaders: sharedImageHeaders,
-                  baseURL: baseURL)
-    }
-    
-    /// Purpose of this init is to inject `imageCacheManager`
-    init(session: URLSession,
-         imageCacheManager: ImageCacheManagerProtocol,
-         sharedHeaders: [String: String],
-         sharedImageHeaders: [String: String],
-         baseURL: URL?) {
         self.session = session
-        self.imageCacheManager = imageCacheManager
         self.sharedHeaders = sharedHeaders
-        self.sharedImageHeaders = sharedImageHeaders
         self.baseURL = baseURL
         self.activeNetworkTasks = [:]
-        self.activeImageFetchTasks = [:]
         self.unauthorizedRefreshHook = nil
         self.unauthorizedRefreshTask = nil
     }
@@ -79,14 +57,6 @@ public actor NetCallClient: NetCallProtocol {
             sharedHeaders[name] = value
         } else {
             sharedHeaders.removeValue(forKey: name)
-        }
-    }
-    
-    public func setImageSharedHeader(name: String, value: String?) {
-        if let value {
-            sharedImageHeaders[name] = value
-        } else {
-            sharedImageHeaders.removeValue(forKey: name)
         }
     }
     
@@ -172,62 +142,6 @@ public actor NetCallClient: NetCallProtocol {
                                                retryCount: &retryCount,
                                                callParam: requestInfo.callParam)
             }
-        }
-    }
-    
-    public func preloadImages(from urlStrings: [String], useDisk: Bool) async {
-        await withTaskGroup(of: Void.self) { group in
-            for urlString in urlStrings {
-                group.addTask {
-                    _ = await self.fetchImage(from: urlString, useDisk: useDisk)
-                }
-            }
-        }
-    }
-    
-    public func fetchImage(from urlString: String, useDisk: Bool) async -> UIImage? {
-        if let cached = await imageCacheManager.get(forKey: urlString,
-                                                    useDisk: useDisk) {
-            return cached
-        }
-
-        if let inFlightTask = activeImageFetchTasks[urlString] {
-            return await inFlightTask.value
-        }
-
-        let task = Task<UIImage?, Never> {
-            await self.performImageFetch(from: urlString, useDisk: useDisk)
-        }
-        activeImageFetchTasks[urlString] = task
-
-        let image = await task.value
-        activeImageFetchTasks[urlString] = nil
-        return image
-    }
-
-    private func performImageFetch(from urlString: String, useDisk: Bool) async -> UIImage? {
-        do {
-            let data = try await requestData(
-                requestInfo: .get(url: .fullURL(urlString),
-                                  queryItems: [],
-                                  headerParam: NetCallRequestInfo.HeaderParam(headers: sharedImageHeaders,
-                                                                              useSharedHeaders: false),
-                                  callParam: NetCallRequestInfo.CallParam(timeoutInterval: 10,
-                                                                          retryPolicy: NetCallRequestInfo.CallParam.RetryPolicy.default))
-            )
-
-            guard let fetchedImage = UIImage(data: data) else {
-                throw URLError(.cannotDecodeContentData)
-            }
-            await imageCacheManager.save(fetchedImage,
-                                         for: urlString,
-                                         saveToDisk: useDisk)
-            return fetchedImage
-        } catch let error {
-            logError("Failed to fetch image",
-                     metadata: ["error": error.localizedDescription],
-                     category: LogCategory.image.rawValue)
-            return nil
         }
     }
 }
