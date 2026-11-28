@@ -12,6 +12,7 @@ Lightweight Swift networking library wrapping `URLSession`. Actor-based, fully `
 - **401 handling** — automatic token refresh via `unauthorizedRefreshHook`, with request coalescing
 - **Request cancellation** — `cancelAll()` to cancel in-flight requests
 - **Typed errors** — `NetCallError` maps HTTP status codes, network errors, and decoding failures
+- **Image loading** — `ImageCacheManager` with memory + optional disk cache, request deduplication and synchronous memory lookup (no placeholder flicker)
 
 ## Requirements
 
@@ -25,7 +26,7 @@ Lightweight Swift networking library wrapping `URLSession`. Actor-based, fully `
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/yannbonafons/Netcall", from: "1.0.0")
+    .package(url: "https://github.com/yannbonafons/Netcall", from: "2.0.0")
 ]
 ```
 
@@ -79,6 +80,79 @@ let client = NetCallClient(
     baseURL: URL(string: "https://api.example.com")
 )
 ```
+
+## Images
+
+`ImageCacheManager` is the entry point for images. It is `@MainActor`: memory cache lookups are synchronous, while network requests are delegated to the injected `NetCallClientProtocol`. Decoding and disk I/O run off the main thread.
+
+- **Memory cache** — `NSCache`, limited to `ImageCacheManager.defaultCountLimit` images by default
+- **Disk cache** — opt-in per call with `useDisk`, stored in the Caches directory (persists across launches)
+- **Deduplication** — concurrent `fetchImage` / `preloadImages` calls for the same URL perform a single request
+- **Image headers** — dedicated headers; the client's shared API headers are **not** sent with image requests
+
+```swift
+let images = ImageCacheManager.shared
+images.setImageSharedHeader(name: "X-Api-Key", value: "key")
+
+// Preload (e.g. before displaying a list)
+await images.preloadImages(from: urls, useDisk: true)
+
+// Fetch: memory -> disk -> network
+let image = await images.fetchImage(from: url, useDisk: true)
+
+// Synchronous memory lookup, never hits disk or network
+let cached = images.cachedImage(for: url)
+```
+
+### SwiftUI usage
+
+Read the memory cache synchronously in `body` so an already-loaded image is displayed on the first frame (no placeholder flicker in scroll views):
+
+```swift
+struct RemoteImage: View {
+    let url: String
+    @State private var loadedImage: UIImage?
+    private let images = ImageCacheManager.shared
+
+    var body: some View {
+        Group {
+            if let image = loadedImage ?? images.cachedImage(for: url) {
+                Image(uiImage: image).resizable()
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: url) {
+            guard images.cachedImage(for: url) == nil else { return }
+            loadedImage = await images.fetchImage(from: url, useDisk: true)
+        }
+    }
+}
+```
+
+### Custom instance
+
+```swift
+let images = ImageCacheManager(
+    client: myClient,
+    sharedImageHeaders: ["X-Api-Key": "key"],
+    countLimit: 200
+)
+```
+
+## Migrating from 1.x
+
+Image APIs moved from `NetCallClient` to `ImageCacheManager`:
+
+| 1.x | 2.0 |
+| --- | --- |
+| `await NetCallClient.shared.fetchImage(from:useDisk:)` | `await ImageCacheManager.shared.fetchImage(from:useDisk:)` |
+| `await NetCallClient.shared.preloadImages(from:useDisk:)` | `await ImageCacheManager.shared.preloadImages(from:useDisk:)` |
+| `await NetCallClient.shared.setImageSharedHeader(name:value:)` | `ImageCacheManager.shared.setImageSharedHeader(name:value:)` (synchronous) |
+| `NetCallClient(session:sharedHeaders:sharedImageHeaders:baseURL:)` | `NetCallClient(session:sharedHeaders:baseURL:)` + `ImageCacheManager(client:sharedImageHeaders:countLimit:)` |
+| — | `ImageCacheManager.shared.cachedImage(for:)` (new) |
+
+`NetCallProtocol` no longer includes `NetCallImageClientProtocol`, which is now `@MainActor`-isolated. Images cached on disk by 1.x are not reused (the file naming changed).
 
 ## Example App: NetcallApp
 
