@@ -4,7 +4,8 @@ import PackageDescription
 let package = Package(
     name: "Netcall",
     platforms: [
-        .iOS(.v17)
+        .iOS(.v18),
+        .macOS(.v13)
     ],
     products: [
         .library(
@@ -14,7 +15,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/realm/SwiftLint", from: "0.57.0"),
-        .package(url: "https://github.com/yannbonafons/PrintUI", from: "1.2.1"),
+        .package(url: "https://github.com/yannbonafons/PrintUI", from: "2.0.0"),
     ],
     targets: [
         .target(
