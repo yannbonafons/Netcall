@@ -135,12 +135,24 @@ public actor NetCallClient: NetCallProtocol {
                             category: LogCategory.data.rawValue)
                 }
             } catch {
-                logError("Failed to request data",
-                         metadata: ["error": error.localizedDescription],
-                         category: LogCategory.data.rawValue)
-                try await handleRequestFailure(error,
-                                               retryCount: &retryCount,
-                                               callParam: requestInfo.callParam)
+                // `handleRequestFailure` only throws once retries are exhausted: that is the only real failure
+                do {
+                    try await handleRequestFailure(error,
+                                                   retryCount: &retryCount,
+                                                   callParam: requestInfo.callParam)
+                } catch {
+                    logError("Failed to request data",
+                             error: error,
+                             metadata: ["urlTarget": requestInfo.urlTarget.description,
+                                        "retry count": "\(retryCount)"],
+                             category: LogCategory.data.rawValue)
+                    throw error
+                }
+                logInfo("Retry request",
+                        metadata: ["urlTarget": requestInfo.urlTarget.description,
+                                   "retry count": "\(retryCount)",
+                                   "error": error.localizedDescription],
+                        category: LogCategory.data.rawValue)
             }
         }
     }

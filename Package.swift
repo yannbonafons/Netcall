@@ -15,7 +15,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/realm/SwiftLint", from: "0.57.0"),
-        .package(url: "https://github.com/yannbonafons/PrintUI", from: "2.0.0"),
+        .package(url: "https://github.com/yannbonafons/PrintUI", from: "3.0.0"),
     ],
     targets: [
         .target(

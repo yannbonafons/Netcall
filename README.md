@@ -16,7 +16,7 @@ Lightweight Swift networking library wrapping `URLSession`. Actor-based, fully `
 
 ## Requirements
 
-- iOS 17+
+- iOS 18+
 - Swift 6.0
 - Xcode 26+
 
@@ -26,7 +26,7 @@ Lightweight Swift networking library wrapping `URLSession`. Actor-based, fully `
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/yannbonafons/Netcall", from: "2.0.0")
+    .package(url: "https://github.com/yannbonafons/Netcall", from: "2.1.0")
 ]
 ```
 
@@ -139,6 +139,15 @@ let images = ImageCacheManager(
     countLimit: 200
 )
 ```
+
+## Logging
+
+Netcall logs through [PrintUI](https://github.com/yannbonafons/PrintUI) (3.0+), using two categories: `data` (requests) and `image` (image loading).
+
+- Failed requests and failed image fetches are logged at `.error` level, with the underlying error forwarded to providers through `LogEvent.error` (it is not part of the metadata).
+- Successful requests are only logged for calls created with `CallParam(printCall: true)`.
+- Retries are logged at `.info` level; only the final failure (retries exhausted) is logged at `.error`.
+- Register your own `LogProvider` with `LoggerManager.instance.setProviders(providers:)`, or silence Netcall with `NetCallClient.disableLogging()` (global, irreversible for the process).
 
 ## Migrating from 1.x
 
