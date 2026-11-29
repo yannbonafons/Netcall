@@ -11,6 +11,8 @@ Sources/Netcall/
   NetCallClientProtocol.swift  # Public protocols (client, configuration, images)
   NetCallRequestInfo.swift     # Enum modeling HTTP requests (GET/POST/PUT/PATCH/DELETE)
   NetCallError.swift           # Typed errors for HTTP responses
+  NetCallUnauthorizedRefreshHook.swift  # 401 refresh hook type
+  LogCategory.swift            # PrintUI log categories (image, data)
   Images/ImageCacheManager.swift  # MainActor image entry point (memory/disk cache, dedup)
 Tests/NetcallTests/         # Swift Testing framework
 Example/NetcallApp/         # Demo app (Xcode project via project.yml)
@@ -20,12 +22,13 @@ Example/NetcallApp/         # Demo app (Xcode project via project.yml)
 
 - Swift 6, strict concurrency (`actor`, `Sendable`)
 - SPM (swift-tools-version: 6.2)
-- Minimum deployment: iOS 17
+- Minimum deployment: iOS 18
 - Testing framework: Swift Testing (`import Testing`)
 - Approachable concurrency: YES
 - Default actor isolation: MainActor
 - Strict concurrency checking: Complete
 - SwiftLint via SPM build tool plugin
+- Logging via PrintUI 3.x (`logInfo` / `logError(_:error:category:)`)
 
 ## Architecture
 
@@ -44,6 +47,13 @@ Example/NetcallApp/         # Demo app (Xcode project via project.yml)
 - `NetCallError` — typed errors: `badRequest`, `responseFormat`, `unauthorized`, `clientError(code:)`, `serverError(code:)`, `cancelled`, `networkError(code:)`, `decodingError(message:)`, `customError(message:error:)`
 - **401 handling** — `setUnauthorizedRefreshHook` registers a callback; on 401, concurrent requests coalesce into a single refresh task, then retry
 - **Retry** — configurable via `CallParam.RetryPolicy` with exponential backoff; retries on network/server errors (+ optionally on 401)
+
+## Logging
+
+- PrintUI (`import PrintUI`), categories in `LogCategory` (`.data`, `.image`), always pass `category: LogCategory.x.rawValue`
+- Errors: `logError("message", error: error, category:)` — never stringify the error into `metadata` (providers read `LogEvent.error`)
+- Success logs only when `CallParam.printCall` is true; retries are logged at info level, `logError` only on the final failure; disk cache I/O failures are logged too
+- `NetCallClient.disableLogging()` is global and irreversible: tests that call it must run last (single test in the `Logging` suite)
 
 ## Conventions
 

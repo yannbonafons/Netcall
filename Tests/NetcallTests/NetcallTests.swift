@@ -584,8 +584,10 @@ enum NetcallTests {
     @Suite("Logging")
     struct LoggingTests {
 
-        @Test("printCall logs successful requests until logging is disabled")
-        func printCallLoggingCanBeDisabled() async throws {
+        // Single test on purpose: `disableLogging()` is global and irreversible for the process,
+        // so it must run after every other logging assertion.
+        @Test("logs requests and errors until logging is disabled")
+        func loggingCanBeDisabled() async throws {
             let client = makeClient()
             let provider = CapturingLogProvider()
             LoggerManager.instance.setProviders(providers: [provider])
@@ -607,6 +609,62 @@ enum NetcallTests {
                     event.category.identifier == LogCategory.data.rawValue
             })
 
+            // Failed request: the underlying error is forwarded to providers
+            MockURLProtocol.handler = { _ in
+                mockResponse(statusCode: 500)
+            }
+
+            await #expect(throws: NetCallError.self) {
+                try await client.requestData(
+                    requestInfo: .get(url: .fullURL("https://api.test.com/failing"))
+                )
+            }
+
+            let requestError = provider.events.first { event in
+                event.level == .error &&
+                    event.message == "Failed to request data" &&
+                    event.category.identifier == LogCategory.data.rawValue
+            }
+            #expect(requestError?.error != nil)
+
+            // Retried then successful request: intermediate failures are not logged as errors
+            let errorCountBeforeRetry = provider.events.filter { $0.level == .error }.count
+            var attempts = 0
+            MockURLProtocol.handler = { _ in
+                attempts += 1
+                if attempts == 1 {
+                    return mockResponse(statusCode: 500)
+                }
+                return mockResponse(data: try encode(TestModel(id: 1, name: "retried")))
+            }
+
+            let _: TestModel = try await client.fetchRemoteData(
+                requestInfo: .get(
+                    url: .fullURL("https://api.test.com/retried"),
+                    callParam: .init(retryPolicy: .init(maxRetry: 2, retryDelay: 0))
+                )
+            )
+
+            #expect(attempts == 2)
+            #expect(provider.events.filter { $0.level == .error }.count == errorCountBeforeRetry)
+            #expect(provider.events.contains { $0.level == .info && $0.message == "Retry request" })
+
+            // Failed image fetch
+            let imageManager = ImageCacheManager(client: client)
+            let image = await imageManager.fetchImage(from: "https://api.test.com/missing.png", useDisk: false)
+            #expect(image == nil)
+
+            let imageError = provider.events.first { event in
+                event.level == .error &&
+                    event.message == "Failed to fetch image" &&
+                    event.category.identifier == LogCategory.image.rawValue
+            }
+            #expect(imageError?.error != nil)
+
+            // Logging disabled: no new event, success or failure
+            MockURLProtocol.handler = { _ in
+                mockResponse(data: try encode(TestModel(id: 1, name: "logged")))
+            }
             let eventCountBeforeDisable = provider.events.count
             NetCallClient.disableLogging()
 

@@ -106,14 +106,14 @@ public final class ImageCacheManager: NetCallImageClientProtocol {
             memoryCache.setObject(fetchedImage, forKey: urlString as NSString)
 
             if useDisk {
-                Task(priority: .background) {
+                Task(priority: .utility) {
                     await Self.writeToDisk(data, at: diskPath)
                 }
             }
             return fetchedImage
         } catch let error {
             logError("Failed to fetch image",
-                     metadata: ["error": error.localizedDescription],
+                     error: error,
                      category: LogCategory.image.rawValue)
             return nil
         }
@@ -134,15 +134,28 @@ public final class ImageCacheManager: NetCallImageClientProtocol {
 
     @concurrent
     private static func loadFromDisk(_ url: URL) async -> UIImage? {
-        guard let data = try? Data(contentsOf: url) else {
+        guard FileManager.default.fileExists(atPath: url.path) else {
             return nil
         }
-        return UIImage(data: data)
+        do {
+            return UIImage(data: try Data(contentsOf: url))
+        } catch {
+            logError("Failed to read image from disk",
+                     error: error,
+                     category: LogCategory.image.rawValue)
+            return nil
+        }
     }
 
     /// Stores the original payload: no re-encoding cost, no quality loss, transparency preserved
     @concurrent
     private static func writeToDisk(_ data: Data, at url: URL) async {
-        try? data.write(to: url)
+        do {
+            try data.write(to: url)
+        } catch {
+            logError("Failed to write image to disk",
+                     error: error,
+                     category: LogCategory.image.rawValue)
+        }
     }
 }
